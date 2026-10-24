@@ -2,13 +2,13 @@ import { useState, useEffect } from 'react'
 import { supabase } from './supabaseClient'
 
 const TEMPLATES = {
-  dog_morning: { title: 'Spacer z psem (rano)', weight: 1, startHour: 7, dueHour: 9 },
-  dog_afternoon: { title: 'Spacer z psem (popołudnie)', weight: 1, startHour: 14, dueHour: 16 },
-  dog_evening: { title: 'Spacer z psem (wieczór)', weight: 1, startHour: 20, dueHour: 22 },
-  dog_teeth: { title: 'Mycie zębów psa', weight: 1, startHour: 20, dueHour: 22 },
-  dishwasher: { title: 'Opróżnianie zmywarki', weight: 2, startHour: 10, dueHour: 20 },
-  room: { title: 'Sprzątanie pokoju', weight: 3, startHour: 10, dueHour: 20 },
-  garbage: { title: 'Wyniesienie śmieci', weight: 1, startHour: 0, dueHour: 23 },
+  dog_morning: { title: 'Spacer z psem (rano)', weight: 1, startHour: 7 },
+  dog_afternoon: { title: 'Spacer z psem (popołudnie)', weight: 1, startHour: 14 },
+  dog_evening: { title: 'Spacer z psem (wieczór)', weight: 1, startHour: 20 },
+  dog_teeth: { title: 'Mycie zębów psa', weight: 1, startHour: 20 },
+  dishwasher: { title: 'Opróżnianie zmywarki', weight: 2, startHour: 10 },
+  room: { title: 'Sprzątanie pokoju', weight: 3, startHour: 10 },
+  garbage: { title: 'Wyniesienie śmieci', weight: 1, startHour: 7 },
   custom: { title: 'Własne zadanie', weight: 1 }
 }
 
@@ -99,7 +99,7 @@ export default function App() {
   const [editingTaskId, setEditingTaskId] = useState(null)
 
   const [templateStart, setTemplateStart] = useState('07:00')
-  const [templateDue, setTemplateDue] = useState('09:00')
+  const [templateDue, setTemplateDue] = useState('23:59')
   const [templateWeight, setTemplateWeight] = useState(1)
 
   const [filterTeen, setFilterTeen] = useState('all')
@@ -180,11 +180,12 @@ export default function App() {
     setTimeout(() => setToastMessage(''), 3000)
   }
 
+  // Domyślny koniec każdego szablonu to zawsze 23:59 (koniec dnia)
   useEffect(() => {
     if (taskTemplate && taskTemplate !== 'custom' && TEMPLATES[taskTemplate]) {
       const pad = (n) => String(n).padStart(2, '0')
       setTemplateStart(`${pad(TEMPLATES[taskTemplate].startHour)}:00`)
-      setTemplateDue(`${pad(TEMPLATES[taskTemplate].dueHour)}:00`)
+      setTemplateDue('23:59')
       setTemplateWeight(TEMPLATES[taskTemplate].weight)
     }
   }, [taskTemplate])
@@ -243,14 +244,22 @@ export default function App() {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
 
+  // Zaktualizowane wyświetlanie godzin (ukrywa sztuczne "- 23:59")
   const formatTaskTime = (startStr, dueStr) => {
     const due = new Date(dueStr)
+    const isEndOfDay = due.getHours() === 23 && due.getMinutes() === 59
+    const dueDateOnly = due.toLocaleString('pl-PL', { month: '2-digit', day: '2-digit' })
     const dueFormatted = due.toLocaleString('pl-PL', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-    if (!startStr) return `Termin: ${dueFormatted}`
+    
+    if (!startStr) return isEndOfDay ? `Termin: ${dueDateOnly} (do końca dnia)` : `Termin: ${dueFormatted}`
     
     const start = new Date(startStr)
+    const startTimeOnly = start.toLocaleString('pl-PL', { hour: '2-digit', minute: '2-digit' })
     if (start.getDate() === due.getDate() && start.getMonth() === due.getMonth()) {
-       return `${start.toLocaleString('pl-PL', { month: '2-digit', day: '2-digit' })}, ${start.toLocaleString('pl-PL', { hour: '2-digit', minute: '2-digit' })} - ${due.toLocaleString('pl-PL', { hour: '2-digit', minute: '2-digit' })}`
+       if (isEndOfDay) {
+         return `${dueDateOnly}, od ${startTimeOnly}`
+       }
+       return `${dueDateOnly}, ${startTimeOnly} - ${due.toLocaleString('pl-PL', { hour: '2-digit', minute: '2-digit' })}`
     }
     return `Od: ${start.toLocaleString('pl-PL', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })} Do: ${dueFormatted}`
   }
@@ -362,6 +371,15 @@ export default function App() {
     }
   }
 
+  // Automatyczne ustawianie końca dnia (23:59) przy wyborze daty startu dla zadań własnych
+  const handleStartDateChange = (val) => {
+    setStartDate(val)
+    if (val && !dueDate) {
+      const datePart = val.split('T')[0]
+      setDueDate(`${datePart}T23:59`)
+    }
+  }
+
   const handleSaveTask = async (e) => {
     e.preventDefault()
     if (editingTaskId || taskTemplate === 'custom' || taskMode === 'extra') {
@@ -377,6 +395,11 @@ export default function App() {
       }
 
       if (editingTaskId) {
+        // Jeśli przesuwamy termin zadania w przyszłość, odblokowujemy je z powrotem na "pending"
+        if (new Date(dueDate) > new Date()) {
+          payload.status = 'pending'
+          payload.push_deadline_sent = false
+        }
         await supabase.from('monthly_tasks').update(payload).eq('id', editingTaskId)
       } else {
         payload.status = 'pending'
@@ -454,6 +477,7 @@ export default function App() {
   const handleParentApproval = async (taskId, status) => {
     await supabase.from('monthly_tasks').update({ status }).eq('id', taskId)
     fetchTasks()
+    if (status === 'approved') showToast('Zadanie zatwierdzone')
   }
 
   const handleBudgetChange = (teen, field, value) => {
@@ -933,10 +957,19 @@ export default function App() {
                                             <div key={t.id} className="flex justify-between items-center py-2 border-b border-white/[0.04] last:border-0">
                                               <div className="flex-1 pr-2">
                                                 <p className="text-[11px] font-semibold text-[#F7F4EB] leading-tight">{t.title}</p>
-                                                <p className="text-[9px] text-[#F7F4EB]/50 mt-0.5">{new Date(t.due_date).toLocaleDateString('pl-PL')} {new Date(t.due_date).toLocaleTimeString('pl-PL', {hour: '2-digit', minute:'2-digit'})}</p>
+                                                <p className="text-[9px] text-[#F7F4EB]/50 mt-0.5">{new Date(t.due_date).toLocaleDateString('pl-PL')}</p>
                                               </div>
-                                              <div className="text-right min-w-[70px]">
+                                              <div className="flex items-center gap-2">
                                                 <span className={`text-[10px] font-bold ${getStatusClass(t.status)}`}>{translateStatus(t.status)}</span>
+                                                {t.status !== 'approved' && (
+                                                  <button 
+                                                    onClick={() => handleParentApproval(t.id, 'approved')}
+                                                    className="bg-white/[0.1] hover:bg-white/[0.2] text-[#F7F4EB] text-[10px] px-2 py-1 rounded-md font-bold transition-all"
+                                                    title="Zatwierdź ręcznie"
+                                                  >
+                                                    ✓
+                                                  </button>
+                                                )}
                                               </div>
                                             </div>
                                           ))
@@ -984,6 +1017,53 @@ export default function App() {
                             </div>
                           )
                         })}
+                      </div>
+
+                      <div className="bg-white/[0.06] backdrop-blur-[20px] border border-white/[0.12] p-6 rounded-[24px] shadow-lg mb-6">
+                        
+                        <div className="flex justify-between items-center mb-5">
+                          <h2 className="font-bold text-[#F7F4EB] text-[11px] tracking-widest uppercase">Budżety na miesiąc:</h2>
+                        </div>
+                        <div className="flex gap-2 w-full mb-5">
+                            <div className="flex-[3]">
+                              <CustomSelect 
+                                size="small"
+                                value={overviewMonth} 
+                                onChange={(val) => setOverviewMonth(parseInt(val))}
+                                options={MONTH_NAMES.map((name, i) => ({ value: i, label: name }))}
+                              />
+                            </div>
+                            <div className="flex-[2]">
+                              <CustomSelect 
+                                size="small"
+                                value={overviewYear} 
+                                onChange={(val) => setOverviewYear(parseInt(val))}
+                                options={yearsOptions}
+                              />
+                            </div>
+                        </div>
+                        
+                        <div className="flex flex-col gap-5">
+                          {teens.map(teen => {
+                            const bKey = `${teen.id}-${overviewYear}-${overviewMonth}`
+                            const currentBase = budgets[bKey]?.base !== undefined ? budgets[bKey].base : teen.base_allowance
+                            const currentBonus = budgets[bKey]?.bonus !== undefined ? budgets[bKey].bonus : teen.bonus_allowance
+
+                            return (
+                              <div key={teen.id} className="grid grid-cols-2 gap-4">
+                                <div>
+                                  <label className="text-[10px] uppercase tracking-wide text-[#F7F4EB]/65 mb-2 block">{teen.name} - Baza (zł)</label>
+                                  <input type="number" value={currentBase} onChange={e => handleBudgetChange(teen, 'base', e.target.value)} className="w-full bg-white/[0.04] border border-white/[0.08] text-[#F7F4EB] rounded-xl p-3 text-sm focus:outline-none focus:border-white/[0.2] transition-colors" />
+                                </div>
+                                <div>
+                                  <label className="text-[10px] uppercase tracking-wide text-[#F7F4EB]/65 mb-2 block">Bonus &gt;90%</label>
+                                  <input type="number" value={currentBonus} onChange={e => handleBudgetChange(teen, 'bonus', e.target.value)} className="w-full bg-white/[0.04] border border-white/[0.08] text-[#F7F4EB] rounded-xl p-3 text-sm focus:outline-none focus:border-white/[0.2] transition-colors" />
+                                </div>
+                              </div>
+                            )
+                          })}
+                          <button onClick={handleSaveBudgets} className="w-full bg-white/[0.1] border border-white/[0.12] hover:bg-white/[0.15] text-[#F7F4EB] text-[11px] uppercase tracking-widest py-4 rounded-[16px] font-bold active:scale-[0.97] transition-all duration-200 mt-2">Zapisz na ten miesiąc</button>
+                        </div>
                       </div>
 
                       <div className="bg-white/[0.06] backdrop-blur-[20px] border border-white/[0.12] p-6 rounded-[24px] shadow-lg mb-6">
@@ -1083,26 +1163,25 @@ export default function App() {
 
                                   <div className="grid grid-cols-2 gap-4">
                                     <div>
-                                      <label className="text-[10px] uppercase tracking-wide text-[#F7F4EB]/65 mb-2 block">Początek</label>
-                                      <input type="datetime-local" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl p-2.5 text-xs text-[#F7F4EB] outline-none focus:border-white/[0.2] custom-scrollbar" />
+                                      <label className="text-[10px] uppercase tracking-wide text-[#F7F4EB]/65 mb-2 block">Aktywne od</label>
+                                      <input type="datetime-local" value={startDate} onChange={e => handleStartDateChange(e.target.value)} className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl p-2.5 text-xs text-[#F7F4EB] outline-none focus:border-white/[0.2] custom-scrollbar" />
                                     </div>
                                     <div>
-                                      <label className="text-[10px] uppercase tracking-wide text-[#F7F4EB]/65 mb-2 block">Termin</label>
+                                      <label className="text-[10px] uppercase tracking-wide text-[#F7F4EB]/65 mb-2 block">Termin (koniec dnia)</label>
                                       <input type="datetime-local" value={dueDate} onChange={e => setDueDate(e.target.value)} className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl p-2.5 text-xs text-[#F7F4EB] outline-none focus:border-white/[0.2] custom-scrollbar" />
                                     </div>
                                   </div>
                                 </div>
                               ) : (
                                 <div className="bg-white/[0.02] border border-white/[0.05] p-3 rounded-xl flex flex-col gap-3">
-                                  <label className="text-[9px] uppercase tracking-widest text-[#F7F4EB]/50">Parametry Szablonu (Edytowalne)</label>
-                                  <div className="grid grid-cols-3 gap-3">
+                                  <div className="flex justify-between items-center">
+                                    <label className="text-[9px] uppercase tracking-widest text-[#F7F4EB]/50">Parametry Szablonu</label>
+                                    <span className="text-[9px] text-[#F7F4EB]/50">Czas na odznaczenie: do 23:59</span>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-3">
                                     <div>
-                                      <label className="text-[10px] text-[#F7F4EB]/65 mb-1.5 block">Start</label>
+                                      <label className="text-[10px] text-[#F7F4EB]/65 mb-1.5 block">Aktywne od (powiadomienie)</label>
                                       <input type="time" value={templateStart} onChange={e => setTemplateStart(e.target.value)} className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg p-2 text-xs text-[#F7F4EB] outline-none" />
-                                    </div>
-                                    <div>
-                                      <label className="text-[10px] text-[#F7F4EB]/65 mb-1.5 block">Koniec</label>
-                                      <input type="time" value={templateDue} onChange={e => setTemplateDue(e.target.value)} className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg p-2 text-xs text-[#F7F4EB] outline-none" />
                                     </div>
                                     <div>
                                       <label className="text-[10px] text-[#F7F4EB]/65 mb-1.5 block">Waga (pkt)</label>
@@ -1202,7 +1281,6 @@ export default function App() {
                         </div>
 
                         <div className="flex flex-col gap-3 mb-5">
-                          {/* Wybór miesiąca i roku na całą szerokość */}
                           <div className="flex gap-2 w-full">
                             <div className="flex-[3]">
                               <CustomSelect 
@@ -1309,9 +1387,18 @@ export default function App() {
                                     <span className="text-[11px] font-medium text-[#F7F4EB]/65 inline-block">{task.weight} pkt</span>
                                   )}
                                 </div>
-                                <div className="flex gap-2">
-                                  <button onClick={() => handleEditClick(task)} className="text-[#F7F4EB]/80 bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.1] px-3 py-2 rounded-[10px] text-xs font-medium transition-all duration-200">Edytuj</button>
-                                  <button onClick={() => handleDeleteTask(task.id)} className="text-[#F7F4EB]/60 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-3 py-2 rounded-[10px] text-xs font-medium transition-all duration-200">Usuń</button>
+                                <div className="flex gap-1.5 items-center">
+                                  {task.status !== 'approved' && (
+                                    <button 
+                                      onClick={() => handleParentApproval(task.id, 'approved')} 
+                                      className="text-[#120816] bg-[#F7F4EB] hover:bg-[#F7F4EB]/90 px-2.5 py-2 rounded-[10px] text-xs font-bold transition-all duration-200 active:scale-95"
+                                      title="Zatwierdź ręcznie"
+                                    >
+                                      ✓
+                                    </button>
+                                  )}
+                                  <button onClick={() => handleEditClick(task)} className="text-[#F7F4EB]/80 bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.1] px-2.5 py-2 rounded-[10px] text-xs font-medium transition-all duration-200">Edytuj</button>
+                                  <button onClick={() => handleDeleteTask(task.id)} className="text-[#F7F4EB]/60 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-2.5 py-2 rounded-[10px] text-xs font-medium transition-all duration-200">Usuń</button>
                                 </div>
                               </div>
                             ))
@@ -1338,16 +1425,15 @@ export default function App() {
                 // --- WIDOK NASTOLATKA ---
                 <>
                   {(() => {
-                  const currentMonthTasks = allTasks.filter(t => {
-  const d = new Date(t.due_date)
-  return d.getFullYear() === currentYear && d.getMonth() === currentMonth
-})
-
-const stats = calculateStats(user.id, currentMonthTasks, currentYear, currentMonth)
-
-// Zmiana: filtrujemy Giełdę i Listę Zadań WYŁĄCZNIE z zadań bieżącego miesiąca
-const bountyBoardTasks = currentMonthTasks.filter(t => !t.assignee_id && t.status === 'pending')
-let displayedTeenTasks = currentMonthTasks.filter(t => t.assignee_id === user.id)
+                    const currentMonthTasks = allTasks.filter(t => {
+                      const d = new Date(t.due_date)
+                      return d.getFullYear() === currentYear && d.getMonth() === currentMonth
+                    })
+                    
+                    const stats = calculateStats(user.id, currentMonthTasks, currentYear, currentMonth)
+                    const bountyBoardTasks = currentMonthTasks.filter(t => !t.assignee_id && t.status === 'pending')
+                    
+                    let displayedTeenTasks = currentMonthTasks.filter(t => t.assignee_id === user.id)
                     
                     if (teenFilterStatus === 'evaluated') {
                        displayedTeenTasks = displayedTeenTasks.filter(t => t.reward === 0 && (t.status !== 'pending' || new Date(t.due_date) < now))
@@ -1363,7 +1449,7 @@ let displayedTeenTasks = currentMonthTasks.filter(t => t.assignee_id === user.id
                           <div className="bg-white/[0.06] backdrop-blur-[20px] border border-[#F7F4EB]/20 p-5 rounded-[24px] shadow-lg mb-6 flex flex-col gap-3 transition-all">
                             <div>
                               <h3 className="font-bold text-[#F7F4EB] text-xs tracking-widest uppercase">Powiadomienia włączone?</h3>
-                              <p className="text-[10px] text-[#F7F4EB]/70 mt-1">Uruchom powiadomienia, żeby aplikacja przypomniała Ci o zbliżającym się końcu czasu na zadania.</p>
+                              <p className="text-[10px] text-[#F7F4EB]/70 mt-1">Uruchom powiadomienia, żeby aplikacja przypomniała Ci o starcie zadań oraz wieczorem o 20:30.</p>
                             </div>
                             <button 
                               onClick={subscribeToPush} 
@@ -1384,14 +1470,11 @@ let displayedTeenTasks = currentMonthTasks.filter(t => t.assignee_id === user.id
                           </div>
                           
                           <div className="mb-6 flex flex-col items-start">
-                            {/* Główna kwota to teraz TYLKO wypracowana baza */}
                             <div className="text-5xl font-bold text-[#F7F4EB]">
                               {stats.currentBaseEarned.toFixed(0)} <span className="text-2xl font-medium text-[#F7F4EB]/70">zł</span>
                             </div>
                             
-                            {/* Pigułki z dodatkami */}
                             <div className="flex flex-wrap gap-2 mt-3">
-                              {/* Pigułka Bonusu (Odblokowany lub Zablokowany) */}
                               {stats.hasBonus ? (
                                 <div className="text-[10px] uppercase tracking-wider font-bold text-[#120816] bg-[#F7F4EB] px-3 py-1.5 rounded-full shadow-[0_0_15px_rgba(247,244,235,0.3)] transition-all">
                                   ✨ + {stats.bonusAllowance} zł BONUS
@@ -1401,8 +1484,7 @@ let displayedTeenTasks = currentMonthTasks.filter(t => t.assignee_id === user.id
                                   🔒 + {stats.bonusAllowance} zł BONUS (&gt;90%)
                                 </div>
                               )}
-                          
-                              {/* Pigułka Giełdy */}
+
                               {stats.extraEarned > 0 && (
                                 <div className="text-[10px] uppercase tracking-wider font-bold text-[#F7F4EB]/90 bg-white/[0.08] border border-white/[0.05] px-3 py-1.5 rounded-full transition-all">
                                   + {stats.extraEarned} zł GIEŁDA
