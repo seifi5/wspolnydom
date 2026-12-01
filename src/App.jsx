@@ -2,11 +2,11 @@ import { useState, useEffect } from 'react'
 import { supabase } from './supabaseClient'
 
 const TEMPLATES = {
-  dog_morning: { title: 'Spacer z psem (rano)', weight: 1, startHour: 7 },
-  dog_afternoon: { title: 'Spacer z psem (popołudnie)', weight: 1, startHour: 14 },
-  dog_evening: { title: 'Spacer z psem (wieczór)', weight: 1, startHour: 20 },
+  dog_morning: { title: 'Spacer z psem (rano)', weight: 2, startHour: 7 },
+  dog_afternoon: { title: 'Spacer z psem (popołudnie)', weight: 2, startHour: 14 },
+  dog_evening: { title: 'Spacer z psem (wieczór)', weight: 2, startHour: 20 },
   dog_teeth: { title: 'Mycie zębów psa', weight: 1, startHour: 20 },
-  dishwasher: { title: 'Opróżnianie zmywarki', weight: 2, startHour: 10 },
+  dishwasher: { title: 'Opróżnianie zmywarki', weight: 1, startHour: 10 },
   room: { title: 'Sprzątanie pokoju', weight: 3, startHour: 10 },
   garbage: { title: 'Wyniesienie śmieci', weight: 1, startHour: 7 },
   custom: { title: 'Własne zadanie', weight: 1 }
